@@ -1,0 +1,408 @@
+<!DOCTYPE html>
+<html lang="ja">
+<head>
+<meta charset="utf-8">
+<title>かこみかべ</title>
+<meta name="claude:search" content="5×5マスの2人対戦ボードゲーム。ねことうさぎが、1マス動くか壁を1枚立てるかを交互に選び、相手の四方を壁で囲んだら勝ち。壁で視線が切れると相手の位置が見えなくなる。黄色い背景に紺色の盤面。Quoridor風、かくれんぼ、two-player hidden movement wall game。">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=M+PLUS+Rounded+1c:wght@500;800&display=swap">
+<style>
+:root{color-scheme:light;--bg:#ffd23f;--ink:#1d2b53;--lit:#fff6d6;--dark:#34457a;--wall:#e4472b;--paper:#fffdf4}
+*{box-sizing:border-box;min-width:0}
+[hidden]{display:none!important}
+html,body{height:100%}
+body{margin:0;background:var(--bg);color:var(--ink);font:500 16px/1.6 "M PLUS Rounded 1c","Hiragino Maru Gothic ProN","Yu Gothic UI",sans-serif;overflow-x:clip}
+main{max-width:560px;min-height:100%;margin:auto;padding:16px;display:flex;flex-direction:column;justify-content:center;gap:14px}
+h1{font-size:44px;line-height:1.05;margin:0;font-weight:800;text-align:center}
+h2{font-size:26px;line-height:1.25;margin:0;font-weight:800;text-align:center}
+p{margin:0}
+.c{text-align:center}
+ul{margin:0;padding:14px 16px 14px 34px;background:var(--paper);border-radius:16px}
+button,input{font:inherit;border-radius:14px;min-height:52px;width:100%}
+button{border:0;background:var(--ink);color:#fff;font-weight:800;font-size:18px;padding:10px 16px;cursor:pointer}
+button.sub{background:var(--paper);color:var(--ink)}
+button.link{background:none;color:var(--ink);text-decoration:underline;font-size:15px;min-height:44px}
+button:disabled{background:#d9b02c;color:#5c4a10;cursor:default}
+input{border:2px solid var(--ink);background:var(--paper);color:var(--ink);padding:8px 12px;font-size:16px}
+:focus-visible{outline:4px solid #0b7bd6;outline-offset:2px}
+svg{display:block}
+.pair{display:flex;justify-content:center;gap:12px}
+.pair svg{width:36%;max-width:150px}
+.face{width:150px;margin:0 auto}
+.head{display:flex;align-items:center;justify-content:center;gap:10px;min-height:52px}
+.head svg{width:48px;flex:none}
+.head h2{font-size:22px;text-align:left}
+#board{width:min(100%,calc(100dvh - 250px));min-width:min(100%,280px);margin:0 auto;border-radius:22px;background:var(--ink);touch-action:manipulation}
+#msg{min-height:52px;display:grid;place-content:center;text-align:center;font-size:15px}
+#net{font-size:14px;text-align:center}
+.hit{fill:transparent;cursor:pointer;outline:0}
+.hit:focus-visible{stroke:#0b7bd6;stroke-width:6}
+@media(hover:hover){.hit:hover{fill:#e4472b44}}
+.new{animation:pop 1s 2}
+@keyframes pop{50%{stroke:#fff}}
+@media(prefers-reduced-motion:reduce){.new{animation:none}}
+</style>
+</head>
+<body>
+<main>
+<section id="home" style="display:contents">
+  <h1>かこみかべ</h1>
+  <div class="pair" id="pair"></div>
+  <ul>
+    <li>最初に、順番に好きなマスへコマを置く</li>
+    <li>交互に「1マス動く」か「壁を1枚立てる」</li>
+    <li>相手のいるマスの四方を壁で囲んだら勝ち。外周の辺にも壁が必要</li>
+    <li>壁で視線が切れると、相手の位置は見えない</li>
+  </ul>
+  <button id="resume" hidden>つづきから</button>
+  <button id="online">2台で遊ぶ（URLを送る）</button>
+  <button id="local" class="sub">1台を渡し合って遊ぶ</button>
+</section>
+
+<section id="invite" style="display:contents" hidden>
+  <h2>URLを相手に送ってください</h2>
+  <div class="face" id="inviteFace"></div>
+  <input id="url" readonly aria-label="招待URL">
+  <button id="share">URLを送る</button>
+  <p class="c" id="inviteMsg" role="status">相手が開くと自動で始まります</p>
+  <button class="link back">最初の画面へ</button>
+</section>
+
+<section id="curtain" style="display:contents" hidden>
+  <div class="face" id="curtainFace"></div>
+  <h2 id="curtainText"></h2>
+  <p class="c">相手に画面が見えないようにして開いてください</p>
+  <button id="open">盤面を見る</button>
+</section>
+
+<section id="play" style="display:contents" hidden>
+  <div class="head"><span id="turnFace"></span><h2 id="turn" role="status"></h2></div>
+  <svg id="board" viewBox="-34 -34 568 568" role="group" aria-label="5×5の盤面"></svg>
+  <p id="msg" role="status"></p>
+  <button id="go"></button>
+  <p id="net" role="status"></p>
+  <button class="link back">最初の画面へ</button>
+</section>
+</main>
+
+<script id="rules">
+// ゲームのルールだけ。画面や通信には触れない。
+// 壁の名前: v{x},{y} = マス(x,y)の左の縦の辺 / h{x},{y} = マス(x,y)の上の横の辺
+const N = 5;
+const edgesOf = ([x, y]) => [`v${x},${y}`, `v${x + 1},${y}`, `h${x},${y}`, `h${x},${y + 1}`];
+const same = (a, b) => a[0] === b[0] && a[1] === b[1];
+const allEdges = [];
+for (let k = 0; k <= N; k++) for (let i = 0; i < N; i++) allEdges.push(`v${k},${i}`, `h${i},${k}`);
+
+// マスの中心どうしを結ぶ線が壁に遮られないか。
+// 線が格子の角をちょうど通るときは、角のどちら側にも壁があれば遮られる（片側だけなら見える）。
+function sees(walls, a, b) {
+  const w = e => walls.includes(e);
+  const dx = b[0] - a[0], dy = b[1] - a[1], X = 2 * a[0] + 1, Y = 2 * a[1] + 1;
+  for (let k = Math.min(a[0], b[0]) + 1; k <= Math.max(a[0], b[0]); k++) {
+    const y = (Y + dy * (2 * k - X) / dx) / 2, m = Math.round(y);
+    if (Math.abs(y - m) > 1e-9) { if (w(`v${k},${Math.floor(y)}`)) return false; continue; }
+    const n = w(`v${k},${m - 1}`), s = w(`v${k},${m}`), l = w(`h${k - 1},${m}`), r = w(`h${k},${m}`);
+    if (dx * dy > 0 ? (n || r) && (l || s) : (n || l) && (r || s)) return false;
+  }
+  for (let k = Math.min(a[1], b[1]) + 1; k <= Math.max(a[1], b[1]); k++) {
+    const x = (X + dx * (2 * k - Y) / dy) / 2;
+    if (Math.abs(x - Math.round(x)) > 1e-9 && w(`h${Math.floor(x)},${k}`)) return false;
+  }
+  return true;
+}
+const closed = (walls, c) => edgesOf(c).every(e => walls.includes(e));
+function canMove(s, p, c) {
+  const a = s.pos[p], d = [c[0] - a[0], c[1] - a[1]];
+  if (Math.abs(d[0]) + Math.abs(d[1]) !== 1 || c.some(v => v < 0 || v >= N)) return false;
+  const e = d[0] ? `v${Math.max(a[0], c[0])},${a[1]}` : `h${a[0]},${Math.max(a[1], c[1])}`;
+  return !s.walls.includes(e) && !same(c, s.pos[1 - p]);
+}
+// 自分だけを囲みきる壁は立てられない（相手も同時に囲めるなら勝ち）
+function canWall(s, p, e) {
+  if (!allEdges.includes(e) || s.walls.includes(e)) return false;
+  const w = [...s.walls, e];
+  return !closed(w, s.pos[p]) || closed(w, s.pos[1 - p]);
+}
+// 最初の2手は、先手・後手の順に開始位置を選ぶ（同じマスは不可）
+const placing = s => !s.pos[0] || !s.pos[1];
+const canPlace = (s, c) => c.every(v => Number.isInteger(v) && v >= 0 && v < N) && !s.pos.some(q => q && same(q, c));
+function newGame(g) {
+  return { g, n: 0, turn: g % 2, pos: [null, null], walls: [], win: null, last: null, seen: [null, null] };
+}
+function play(s, a) {
+  const p = s.turn, t = JSON.parse(JSON.stringify(s));
+  if (s.win !== null) return null;
+  if (placing(s)) { if (!a.place || !canPlace(s, a.place)) return null; t.pos[p] = a.place; t.last = { p, place: true }; }
+  else if (a.move) { if (!canMove(s, p, a.move)) return null; t.pos[p] = a.move; t.last = { p }; }
+  else { if (!a.wall || !canWall(s, p, a.wall)) return null; t.walls.push(a.wall); t.last = { p, wall: a.wall }; }
+  if (!placing(t)) for (const q of [0, 1]) {
+    const me = t.pos[q], it = t.pos[1 - q];
+    if (sees(t.walls, me, it)) t.seen[q] = it;
+    else if (t.seen[q] && sees(t.walls, me, t.seen[q])) t.seen[q] = null;
+  }
+  if (!placing(t) && closed(t.walls, t.pos[1 - p])) t.win = p;
+  t.n++; t.turn = 1 - p;
+  return t;
+}
+</script>
+
+<script>
+{
+const $ = id => document.getElementById(id);
+const NAME = ['ねこ', 'うさぎ'];
+const FACE = [
+  `<path d="M14 48 18 10 42 24h16L82 10l4 38z" fill="#5b6b9e"/><path d="M23 30l2-10 10 8zM77 30l-2-10-10 8z" fill="#ffb3a7"/><ellipse cx="50" cy="56" rx="38" ry="32" fill="#7485bd"/><path d="M50 24v12M40 26l2 9M60 26l-2 9" stroke="#44538a" stroke-width="4" stroke-linecap="round"/><path d="M4 56l18 3M4 70l18-3M96 56l-18 3M96 70l-18-3" stroke="#fff" stroke-width="3" stroke-linecap="round"/>`,
+  `<ellipse cx="34" cy="24" rx="11" ry="24" fill="#fff"/><ellipse cx="66" cy="24" rx="11" ry="24" fill="#fff"/><ellipse cx="34" cy="25" rx="5" ry="17" fill="#ff9db0"/><ellipse cx="66" cy="25" rx="5" ry="17" fill="#ff9db0"/><ellipse cx="50" cy="63" rx="34" ry="30" fill="#fff"/><circle cx="27" cy="72" r="6" fill="#ffc2cd"/><circle cx="73" cy="72" r="6" fill="#ffc2cd"/>`
+].map(f => f + `<circle cx="37" cy="58" r="5.5" fill="#1d2b53"/><circle cx="63" cy="58" r="5.5" fill="#1d2b53"/><circle cx="39" cy="56" r="1.8" fill="#fff"/><circle cx="65" cy="56" r="1.8" fill="#fff"/><path d="M46 67h8l-4 5zM50 72q-5 7-9 2M50 72q5 7 9 2" fill="#e4472b" stroke="#1d2b53" stroke-width="2.5" stroke-linecap="round"/>`);
+const face = p => `<svg viewBox="0 0 100 100" aria-hidden="true">${FACE[p]}</svg>`;
+
+const store = {
+  get(k) { try { return JSON.parse(localStorage.getItem('kabe25-' + k)); } catch { return null; } },
+  set(k, v) { try { localStorage.setItem('kabe25-' + k, JSON.stringify(v)); } catch {} }
+};
+
+let mode = '', S = null, me = 0, pick = null, acted = false; // acted: 1台のとき、指し終えて渡す前
+let room = '', client = null, joined = false, heard = false, online = false, relay = false;
+
+function show(id) {
+  for (const s of ['home', 'invite', 'curtain', 'play']) {
+    $(s).hidden = s !== id;
+  }
+  scrollTo(0, 0);
+}
+
+// ---- 盤面 ----
+function line(e, attr) {
+  const [x, y] = e.slice(1).split(',').map(n => n * 100);
+  return `<line x1="${x}" y1="${y}" x2="${x + (e[0] === 'h' ? 100 : 0)}" y2="${y + (e[0] === 'v' ? 100 : 0)}" ${attr}/>`;
+}
+const sprite = (p, c, o = 1) => `<svg x="${c[0] * 100 + 17}" y="${c[1] * 100 + 17}" width="66" height="66" viewBox="0 0 100 100" opacity="${o}">${FACE[p]}</svg>`;
+
+function draw() {
+  const over = S.win !== null, it = 1 - me, my = S.pos[me], put = placing(S);
+  const active = !over && S.turn === me && !acted;
+  const see = over || put || sees(S.walls, my, S.pos[it]);
+  let h = '';
+  for (let y = 0; y < N; y++) for (let x = 0; x < N; x++) {
+    const lit = over || put || sees(S.walls, my, [x, y]);
+    h += `<rect x="${x * 100}" y="${y * 100}" width="100" height="100" fill="var(${lit ? '--lit' : '--dark'})"/>`;
+  }
+  h += allEdges.map(e => line(e, 'stroke="#8f9cc4" stroke-width="3" stroke-dasharray="3 11" stroke-linecap="round"')).join('');
+  if (!see && S.seen[me]) {
+    const [x, y] = S.seen[me];
+    h += sprite(it, S.seen[me], .35) + `<text x="${x * 100 + 80}" y="${y * 100 + 38}" text-anchor="middle" font-size="32" font-weight="800" fill="#fff">?</text>`;
+  }
+  if (my) h += sprite(me, my);
+  if (see && S.pos[it]) h += sprite(it, S.pos[it]);
+  h += S.walls.map(e => line(e, `stroke="var(--wall)" stroke-width="15" stroke-linecap="round" ${S.last?.wall === e ? 'class="new"' : ''}`)).join('');
+  if (pick?.wall) h += line(pick.wall, 'stroke="#ff8a70" stroke-width="15" stroke-linecap="round" stroke-dasharray="14 22"');
+  if (active && put) {
+    for (let y = 0; y < N; y++) for (let x = 0; x < N; x++) {
+      if (!canPlace(S, [x, y])) continue;
+      if (pick?.place && same(pick.place, [x, y])) h += sprite(me, [x, y], .6);
+      h += `<rect class="hit" x="${x * 100}" y="${y * 100}" width="100" height="100" tabindex="0" role="button" data-place="${x},${y}" aria-label="${y + 1}行${x + 1}列から始める"/>`;
+    }
+  } else if (active) {
+    for (const [dx, dy] of [[1, 0], [-1, 0], [0, 1], [0, -1]]) {
+      const c = [my[0] + dx, my[1] + dy], k = c.join();
+      if (!canMove(S, me, c)) continue;
+      const on = pick?.move && same(pick.move, c);
+      h += on ? sprite(me, c, .6) : `<circle cx="${c[0] * 100 + 50}" cy="${c[1] * 100 + 50}" r="11" fill="#0b7bd6"/>`;
+      h += `<rect class="hit" x="${c[0] * 100}" y="${c[1] * 100}" width="100" height="100" tabindex="0" role="button" data-move="${k}" aria-label="${c[1] + 1}行${c[0] + 1}列へ動く"/>`;
+    }
+    h += allEdges.filter(e => !S.walls.includes(e)).map(e => {
+      const v = e[0] === 'v', [x, y] = e.slice(1).split(',').map(Number);
+      return `<rect class="hit" x="${x * 100 + (v ? -26 : 14)}" y="${y * 100 + (v ? 14 : -26)}" width="${v ? 52 : 72}" height="${v ? 72 : 52}" rx="12" tabindex="0" role="button" data-wall="${e}" aria-label="${v ? '縦' : '横'}の壁 ${y + 1}-${x + 1}"/>`;
+    }).join('');
+  }
+  $('board').innerHTML = h;
+
+  const go = $('go');
+  go.style.visibility = ''; go.disabled = false;
+  if (over) {
+    $('turnFace').innerHTML = face(S.win);
+    $('turn').textContent = NAME[S.win] + 'の勝ち！';
+    $('msg').textContent = NAME[1 - S.win] + 'を囲みきりました';
+    go.textContent = 'もう一回';
+    return;
+  }
+  $('turnFace').innerHTML = face(me);
+  const l = S.last, foe = l && l.p === it ? NAME[it] + (l.place ? 'が位置を決めました。' : l.wall ? 'が壁を立てました。' : 'が動きました。') : '';
+  const eye = see ? '' : NAME[it] + 'は見えません。';
+  if (active && put) {
+    $('turn').textContent = `${NAME[me]}の開始位置`;
+    $('msg').textContent = foe + '始めるマスをタップ';
+    go.textContent = pick ? 'ここから始める' : 'マスを選ぶ';
+    go.disabled = !pick;
+  } else if (active) {
+    $('turn').textContent = `あなた（${NAME[me]}）の番`;
+    $('msg').textContent = pick?.no ? 'その壁は自分を囲んでしまうので立てられません'
+      : foe + eye + (pick ? '' : ' 青い点か、壁を立てる辺をタップ');
+    go.textContent = pick?.move ? 'ここへ動く' : pick?.wall ? 'ここに壁を立てる' : '動く先か辺を選ぶ';
+    go.disabled = !pick || !!pick.no;
+  } else if (mode === 'pass') {
+    $('turn').textContent = l.place ? '位置を決めました' : l.wall ? '壁を立てました' : '動きました';
+    $('msg').textContent = put ? `次は${NAME[it]}が位置を選びます` : see ? NAME[it] + 'が見えています' : eye;
+    go.textContent = `画面を隠して${NAME[it]}に渡す`;
+  } else {
+    $('turn').textContent = NAME[it] + 'の番です';
+    $('msg').textContent = eye + '相手を待っています';
+    go.style.visibility = 'hidden';
+  }
+}
+
+function choose(t) {
+  const m = t.dataset.move, w = t.dataset.wall, s = t.dataset.place;
+  if (!m && !w && !s) return;
+  pick = s ? { place: s.split(',').map(Number) } : m ? { move: m.split(',').map(Number) } : canWall(S, me, w) ? { wall: w } : { no: true };
+  draw();
+  $('board').querySelector(s ? `[data-place="${s}"]` : m ? `[data-move="${m}"]` : `[data-wall="${w}"]`)?.focus({ preventScroll: true });
+}
+$('board').onclick = e => choose(e.target);
+$('board').onkeydown = e => { if (e.key === 'Enter' || e.key === ' ') { e.preventDefault(); choose(e.target); } };
+
+$('go').onclick = () => {
+  if (S.win !== null) {
+    S = newGame(S.g + 1); pick = null; acted = false; save();
+    return mode === 'pass' ? curtain() : draw();
+  }
+  if (acted) return curtain();
+  const t = pick && !pick.no && play(S, pick);
+  if (!t) return;
+  S = t; pick = null; acted = mode === 'pass' && S.win === null;
+  save(); draw();
+};
+
+function save() {
+  if (mode === 'pass') store.set('local', S);
+  else { store.set('room-' + room, { me, S, joined }); send(); }
+}
+
+// ---- 1台を渡し合う ----
+function curtain() {
+  acted = false; pick = null; me = S.turn;
+  $('board').innerHTML = '';
+  $('curtainFace').innerHTML = face(me);
+  $('curtainText').textContent = NAME[me] + 'の番です';
+  show('curtain');
+}
+$('open').onclick = () => { show('play'); draw(); };
+$('local').onclick = () => { mode = 'pass'; S = newGame(0); save(); curtain(); };
+$('resume').onclick = () => { mode = 'pass'; S = store.get('local'); curtain(); };
+
+// ---- 2台で同期 ----
+// 最新の盤面を中継サービス（公開MQTTブローカー）に1つ残し、両方がそれを読む。
+// g（何戦目か）と n（何手目か）が大きいほうを正とするので、画面を閉じても続きから戻れる。
+const BROKER = 'wss://broker.emqx.io:8084/mqtt';
+const topic = () => 'kabe25-game/' + room;
+const newer = (a, b) => !b || a.g > b.g || (a.g === b.g && a.n > b.n);
+const send = () => { if (client && S) client.publish(topic() + '/s', JSON.stringify(S), { qos: 1, retain: true }); };
+const sendJoin = () => client.publish(topic() + '/j', '1', { qos: 1, retain: true });
+function valid(s) {
+  const cell = c => Array.isArray(c) && c.length === 2 && c.every(v => Number.isInteger(v) && v >= 0 && v < N);
+  return s && Number.isInteger(s.g) && Number.isInteger(s.n) && [0, 1].includes(s.turn) && [0, 1, null].includes(s.win)
+    && Array.isArray(s.walls) && s.walls.every(e => allEdges.includes(e))
+    && Array.isArray(s.pos) && s.pos.length === 2 && s.pos.every(c => c === null || cell(c))
+    && (s.pos.every(Boolean) || (!s.walls.length && s.win === null))
+    && Array.isArray(s.seen) && s.seen.length === 2 && s.seen.every(c => c === null || cell(c))
+    && (s.last === null || ([0, 1].includes(s.last?.p) && (s.last.wall === undefined || allEdges.includes(s.last.wall))));
+}
+function netView() {
+  if (mode !== 'net') { $('net').textContent = ''; return; }
+  $('net').textContent = online ? '' : 'つなぎ直しています…';
+  if (me === 0 && !joined) {
+    $('inviteMsg').textContent = online ? '相手が開くと自動で始まります' : '接続しています…';
+    return show('invite');
+  }
+  if (!S) {
+    $('inviteMsg').textContent = '';
+    show('play');
+    $('turnFace').innerHTML = face(me);
+    $('turn').textContent = '対戦に参加しています…';
+    $('msg').textContent = online ? '相手の盤面を待っています' : '';
+    $('go').style.visibility = 'hidden';
+    return;
+  }
+  if ($('play').hidden) show('play');
+  draw();
+}
+function loadLib() {
+  return window.mqtt ? Promise.resolve() : new Promise((ok, ng) => {
+    const s = document.createElement('script');
+    s.src = 'https://cdn.jsdelivr.net/npm/mqtt@5.10.1/dist/mqtt.min.js';
+    s.onload = ok; s.onerror = ng; document.head.append(s);
+  });
+}
+async function enter(r) {
+  mode = 'net'; room = r; pick = null; acted = false;
+  const old = store.get('room-' + r);
+  me = old ? old.me : 1; S = old?.S ?? null; joined = me === 1 || !!old?.joined;
+  store.set('room-' + r, { me, S, joined });
+  $('url').value = location.href.split('#')[0] + '#r-' + r;
+  $('inviteFace').innerHTML = face(1);
+  netView();
+  try { await loadLib(); }
+  catch { $('inviteMsg').textContent = $('net').textContent = '通信の準備に失敗しました。電波を確認して開き直してください'; return; }
+  client = mqtt.connect(BROKER, { reconnectPeriod: 2000, keepalive: 20, connectTimeout: 10000 });
+  client.on('connect', () => {
+    online = true; heard = false;
+    client.subscribe(topic() + '/+', { qos: 1 }, err => {
+      if (err) return;
+      if (me === 1) sendJoin();
+      // 中継側に盤面が残っていなければ、手元のものを出し直す
+      setTimeout(() => { if (!heard) send(); }, 1500);
+    });
+    netView();
+  });
+  client.on('close', () => { if (online) { online = false; netView(); } });
+  client.on('message', (t, buf) => {
+    if (t.endsWith('/j')) {
+      if (!joined) { joined = true; store.set('room-' + room, { me, S, joined }); netView(); }
+      return;
+    }
+    let s; try { s = JSON.parse(buf.toString()); } catch { return; }
+    if (!valid(s)) return;
+    heard = true;
+    if (newer(s, S)) { S = s; pick = null; store.set('room-' + room, { me, S, joined }); netView(); }
+    else if (newer(S, s)) send();
+  });
+}
+$('online').onclick = () => {
+  const r = Array.from(crypto.getRandomValues(new Uint8Array(12)), b => 'abcdefghjkmnpqrstuvwxyz23456789'[b % 31]).join('');
+  store.set('room-' + r, { me: 0, S: newGame(0), joined: false });
+  history.replaceState(null, '', '#r-' + r);
+  enter(r);
+};
+$('share').onclick = async () => {
+  const url = $('url').value;
+  try {
+    if (navigator.share && matchMedia('(pointer:coarse)').matches) return await navigator.share({ title: 'かこみかべ', url });
+    await navigator.clipboard.writeText(url);
+    $('inviteMsg').textContent = 'URLをコピーしました';
+  } catch (e) {
+    if (e.name !== 'AbortError') { $('url').select(); $('inviteMsg').textContent = '上のURLを長押ししてコピーしてください'; }
+  }
+};
+addEventListener('hashchange', () => location.reload());
+
+for (const b of document.querySelectorAll('.back')) b.onclick = () => {
+  client?.end(true); client = null; online = false; mode = ''; S = null;
+  history.replaceState(null, '', location.pathname + location.search);
+  home();
+};
+function home() {
+  $('net').textContent = '';
+  const s = store.get('local');
+  $('resume').hidden = !(valid(s) && s.n > 0 && s.win === null);
+  show('home');
+}
+
+$('pair').innerHTML = face(0) + face(1);
+if (self !== top) { $('online').hidden = true; $('local').className = ''; } // 埋め込み表示では外部通信ができない
+const r = /^#r-([a-z0-9]{6,20})$/.exec(location.hash);
+if (r) enter(r[1]); else home();
+}
+</script>
+</body>
+</html>
