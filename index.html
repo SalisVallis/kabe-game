@@ -80,6 +80,7 @@ svg{display:block}
   <svg id="board" viewBox="-34 -34 568 568" role="group" aria-label="5×5の盤面"></svg>
   <p id="msg" role="status"></p>
   <button id="go"></button>
+  <button id="swap" class="sub" hidden></button>
   <p id="net" role="status"></p>
   <button class="link back">最初の画面へ</button>
 </section>
@@ -137,6 +138,8 @@ function newGame(g) {
 function play(s, a) {
   const p = s.turn, t = JSON.parse(JSON.stringify(s));
   if (s.win !== null) return null;
+  // まだ誰も置いていなければ、先手は相手に先手をゆずれる（両者が押せると2台で食い違うので先手だけ）
+  if (a.swap) { if (s.pos[0] || s.pos[1]) return null; t.last = { p, swap: true }; t.n++; t.turn = 1 - p; return t; }
   if (placing(s)) { if (!a.place || !canPlace(s, a.place)) return null; t.pos[p] = a.place; t.last = { p, place: true }; }
   else if (a.move) { if (!canMove(s, p, a.move)) return null; t.pos[p] = a.move; t.last = { p }; }
   else { if (!a.wall || !canWall(s, p, a.wall)) return null; t.walls.push(a.wall); t.last = { p, wall: a.wall }; }
@@ -224,6 +227,8 @@ function draw() {
 
   const go = $('go');
   go.style.visibility = ''; go.disabled = false;
+  $('swap').hidden = !(active && !S.pos[0] && !S.pos[1]);
+  $('swap').textContent = `先手を${NAME[it]}にゆずる`;
   if (over) {
     $('turnFace').innerHTML = face(S.win);
     $('turn').textContent = NAME[S.win] + 'の勝ち！';
@@ -232,7 +237,7 @@ function draw() {
     return;
   }
   $('turnFace').innerHTML = face(me);
-  const l = S.last, foe = l && l.p === it ? NAME[it] + (l.place ? 'が位置を決めました。' : l.wall ? 'が壁を立てました。' : 'が動きました。') : '';
+  const l = S.last, foe = l && l.p === it ? NAME[it] + (l.swap ? 'が先手をゆずりました。' : l.place ? 'が位置を決めました。' : l.wall ? 'が壁を立てました。' : 'が動きました。') : '';
   const eye = see ? '' : NAME[it] + 'は見えません。';
   if (active && put) {
     $('turn').textContent = `${NAME[me]}の開始位置`;
@@ -276,6 +281,13 @@ $('go').onclick = () => {
   if (!t) return;
   S = t; pick = null; acted = mode === 'pass' && S.win === null;
   save(); draw();
+};
+
+$('swap').onclick = () => {
+  const t = play(S, { swap: true });
+  if (!t) return;
+  S = t; pick = null; save();
+  if (mode === 'pass') curtain(); else draw();
 };
 
 function save() {
