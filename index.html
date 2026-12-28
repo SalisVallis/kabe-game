@@ -95,15 +95,19 @@ const allEdges = [];
 for (let k = 0; k <= N; k++) for (let i = 0; i < N; i++) allEdges.push(`v${k},${i}`, `h${i},${k}`);
 
 // マスの中心どうしを結ぶ線が壁に遮られないか。
-// 線が格子の角をちょうど通るときは、角のどちら側にも壁があれば遮られる（片側だけなら見える）。
+// 線が格子の角を通るときは、壁が線のどちら側に触れるかを数える。線全体で片側だけなら見える。
+// 両側に触れていれば、別々の角でも隙間がないので遮られる。
 function sees(walls, a, b) {
   const w = e => walls.includes(e);
   const dx = b[0] - a[0], dy = b[1] - a[1], X = 2 * a[0] + 1, Y = 2 * a[1] + 1;
+  let up = false, down = false;
   for (let k = Math.min(a[0], b[0]) + 1; k <= Math.max(a[0], b[0]); k++) {
     const y = (Y + dy * (2 * k - X) / dx) / 2, m = Math.round(y);
     if (Math.abs(y - m) > 1e-9) { if (w(`v${k},${Math.floor(y)}`)) return false; continue; }
     const n = w(`v${k},${m - 1}`), s = w(`v${k},${m}`), l = w(`h${k - 1},${m}`), r = w(`h${k},${m}`);
-    if (dx * dy > 0 ? (n || r) && (l || s) : (n || l) && (r || s)) return false;
+    up ||= n || (dx * dy > 0 ? r : l);
+    down ||= s || (dx * dy > 0 ? l : r);
+    if (up && down) return false;
   }
   for (let k = Math.min(a[1], b[1]) + 1; k <= Math.max(a[1], b[1]); k++) {
     const x = (X + dx * (2 * k - Y) / dy) / 2;
